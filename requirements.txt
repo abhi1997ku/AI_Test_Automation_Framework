@@ -1,0 +1,7 @@
+streamlit>=1.48,<2
+pydantic>=2.11,<3
+pydantic-settings>=2.10,<3
+python-dotenv>=1.1,<2
+openai>=1.100,<2
+anthropic>=0.60,<1
+pytest>=8,<9
