@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     azure_openai_api_version: str = "2024-10-21"
     azure_openai_deployment: str | None = None
     anthropic_api_key: str | None = None
+    llm_max_retries: int = 2
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 @lru_cache
