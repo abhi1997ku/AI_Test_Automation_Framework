@@ -1,4 +1,5 @@
 import json
+
 import streamlit as st
 
 from app.config import get_settings
@@ -10,12 +11,12 @@ from app.factory import create_qa_service
 # ============================================================
 
 st.set_page_config(
-    page_title="AI QA Assistant",
+    page_title="AI Quality Engineering Platform",
     page_icon="🧪",
     layout="wide",
 )
 
-st.title("🧪 AI QA Assistant")
+st.title("🧪 AI Quality Engineering Platform")
 
 st.caption(
     "Requirement analysis, test design and defect analysis "
@@ -31,12 +32,123 @@ settings = get_settings()
 
 st.sidebar.header("Configuration")
 
+
+# ------------------------------------------------------------
+# Provider Selection
+# ------------------------------------------------------------
+
+provider_options = [
+    "Ollama",
+    "Gemini",
+    "OpenAI",
+    "Azure OpenAI",
+    "Demo",
+]
+
+provider_display = st.sidebar.selectbox(
+    "LLM Provider",
+    provider_options,
+    index=(
+        provider_options.index(
+            settings.llm_provider.title()
+            if settings.llm_provider.lower() != "azure"
+            else "Azure OpenAI"
+        )
+        if (
+            settings.llm_provider.lower() in [
+                "ollama",
+                "gemini",
+                "openai",
+                "azure",
+                "demo",
+            ]
+        )
+        else 0
+    ),
+)
+
+provider_map = {
+    "Ollama": "ollama",
+    "Gemini": "gemini",
+    "OpenAI": "openai",
+    "Azure OpenAI": "azure",
+    "Demo": "demo",
+}
+
+selected_provider = provider_map[
+    provider_display
+]
+
+
+# ------------------------------------------------------------
+# Model Selection
+# ------------------------------------------------------------
+
+if selected_provider == "ollama":
+
+    model_options = [
+        "qwen3:1.7b",
+    ]
+
+    default_model = "qwen3:1.7b"
+
+elif selected_provider == "gemini":
+
+    model_options = [
+        settings.gemini_model,
+    ]
+
+    default_model = settings.gemini_model
+
+elif selected_provider == "openai":
+
+    model_options = [
+        settings.llm_model,
+    ]
+
+    default_model = settings.llm_model
+
+elif selected_provider == "azure":
+
+    azure_model = (
+        settings.azure_openai_deployment
+        or settings.llm_model
+    )
+
+    model_options = [
+        azure_model,
+    ]
+
+    default_model = azure_model
+
+else:
+
+    model_options = [
+        "demo",
+    ]
+
+    default_model = "demo"
+
+
+selected_model = st.sidebar.selectbox(
+    "Model",
+    model_options,
+    index=model_options.index(default_model),
+)
+
+
+# ------------------------------------------------------------
+# Current Selection
+# ------------------------------------------------------------
+
+st.sidebar.divider()
+
 st.sidebar.write(
-    f"Provider: `{settings.llm_provider}`"
+    f"Provider: `{selected_provider}`"
 )
 
 st.sidebar.write(
-    f"Model: `{settings.llm_model}`"
+    f"Model: `{selected_model}`"
 )
 
 
@@ -83,10 +195,14 @@ with tab1:
             try:
 
                 with st.spinner(
-                    "Generating QA artifacts..."
+                    f"Generating QA artifacts using "
+                    f"{provider_display} / {selected_model}..."
                 ):
 
-                    service = create_qa_service()
+                    service = create_qa_service(
+                        provider_name=selected_provider,
+                        model_name=selected_model,
+                    )
 
                     result = service.analyze_requirement(
                         requirement
@@ -111,9 +227,11 @@ with tab1:
                         0,
                     )
 
-                    missing_information = requirement_quality.get(
-                        "missing_information",
-                        [],
+                    missing_information = (
+                        requirement_quality.get(
+                            "missing_information",
+                            [],
+                        )
                     )
 
                     col1, col2 = st.columns(2)
@@ -188,37 +306,19 @@ with tab1:
 
                     col1, col2, col3 = st.columns(3)
 
-                    # --------------------------------------------------
-                    # Validation status
-                    # --------------------------------------------------
-
                     with col1:
 
-                        if (
-                            valid
-                            and error_count == 0
-                            and warning_count == 0
-                        ):
+                        if valid:
 
                             st.success(
                                 "Validation Status: PASS"
                             )
 
-                        elif error_count > 0:
+                        else:
 
                             st.error(
                                 "Validation Status: REVIEW REQUIRED"
                             )
-
-                        else:
-
-                            st.warning(
-                                "Validation Status: REVIEW REQUIRED"
-                            )
-
-                    # --------------------------------------------------
-                    # Error count
-                    # --------------------------------------------------
 
                     with col2:
 
@@ -227,20 +327,12 @@ with tab1:
                             error_count,
                         )
 
-                    # --------------------------------------------------
-                    # Warning count
-                    # --------------------------------------------------
-
                     with col3:
 
                         st.metric(
                             "Warnings",
                             warning_count,
                         )
-
-                    # --------------------------------------------------
-                    # Detected issues
-                    # --------------------------------------------------
 
                     issues = validation.get(
                         "issues",
@@ -274,16 +366,21 @@ with tab1:
                                 "value"
                             )
 
-                            if severity.lower() == "error":
+                            if (
+                                severity.lower()
+                                == "error"
+                            ):
 
                                 st.error(
-                                    f"🔴 **{category}** — {message}"
+                                    f"🔴 **{category}** — "
+                                    f"{message}"
                                 )
 
                             else:
 
                                 st.warning(
-                                    f"🟡 **{category}** — {message}"
+                                    f"🟡 **{category}** — "
+                                    f"{message}"
                                 )
 
                             if value:
@@ -404,7 +501,7 @@ with tab1:
                 )
 
                 # ==================================================
-                # Download QA Analysis
+                # Download
                 # ==================================================
 
                 st.download_button(
@@ -454,18 +551,18 @@ with tab2:
             try:
 
                 with st.spinner(
-                    "Analyzing defect..."
+                    f"Analyzing defect using "
+                    f"{provider_display} / {selected_model}..."
                 ):
 
-                    service = create_qa_service()
+                    service = create_qa_service(
+                        provider_name=selected_provider,
+                        model_name=selected_model,
+                    )
 
                     result = service.analyze_bug(
                         bug
                     )
-
-                # ==================================================
-                # Bug Analysis
-                # ==================================================
 
                 st.subheader(
                     "Bug Analysis / RCA"
@@ -474,10 +571,6 @@ with tab2:
                 st.json(
                     result
                 )
-
-                # ==================================================
-                # Download RCA
-                # ==================================================
 
                 st.download_button(
                     "Download RCA JSON",

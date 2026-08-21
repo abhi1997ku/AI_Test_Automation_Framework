@@ -1,10 +1,50 @@
 import json
+from copy import deepcopy
 
 from app.llm.base import LLMProvider
 
 
+# ============================================================
+# Gemini Schema Helper
+# ============================================================
+
+def _prepare_gemini_schema(schema):
+    """
+    Prepare the shared Pydantic JSON schema for Gemini.
+
+    Gemini does not accept every JSON Schema keyword generated
+    by Pydantic, so unsupported keywords are removed from a copy.
+    """
+
+    if isinstance(schema, dict):
+        cleaned = {}
+
+        for key, value in schema.items():
+
+            if key == "additionalProperties":
+                continue
+
+            cleaned[key] = _prepare_gemini_schema(value)
+
+        return cleaned
+
+    if isinstance(schema, list):
+        return [
+            _prepare_gemini_schema(item)
+            for item in schema
+        ]
+
+    return schema
+
+
+# ============================================================
+# Demo Provider
+# ============================================================
+
 class DemoProvider(LLMProvider):
-    """Offline provider for local UI/testing without an API key."""
+    """
+    Offline provider for local UI/testing without an API key.
+    """
 
     def generate_json(
         self,
@@ -16,10 +56,12 @@ class DemoProvider(LLMProvider):
 
         if "defect report" in user_prompt.lower():
             return {
-                "summary": "Demo defect analysis for local UI testing.",
+                "summary": (
+                    "Demo defect analysis for local UI testing."
+                ),
                 "probable_root_cause": (
-                    "Potential validation or service-layer handling issue; "
-                    "verify logs and recent changes."
+                    "Potential validation or service-layer handling "
+                    "issue; verify logs and recent changes."
                 ),
                 "severity": "Medium",
                 "priority": "P2",
@@ -46,7 +88,8 @@ class DemoProvider(LLMProvider):
                     "LLM provider for real AI analysis."
                 ),
                 "assumptions": [
-                    "Business rules are not fully specified in the demo requirement."
+                    "Business rules are not fully specified "
+                    "in the demo requirement."
                 ],
                 "gaps": [
                     "Detailed validation rules",
@@ -94,7 +137,9 @@ class DemoProvider(LLMProvider):
                 {
                     "test_case_id": "TC-001",
                     "title": "Verify successful submission",
-                    "preconditions": ["User is authenticated"],
+                    "preconditions": [
+                        "User is authenticated"
+                    ],
                     "steps": [
                         "Enter valid data",
                         "Submit",
@@ -108,7 +153,9 @@ class DemoProvider(LLMProvider):
                 {
                     "test_case_id": "TC-002",
                     "title": "Verify invalid data rejection",
-                    "preconditions": ["User is authenticated"],
+                    "preconditions": [
+                        "User is authenticated"
+                    ],
                     "steps": [
                         "Enter invalid data",
                         "Submit",
@@ -133,18 +180,22 @@ class DemoProvider(LLMProvider):
         }
 
 
+# ============================================================
+# Ollama Provider
+# ============================================================
+
 class OllamaProvider(LLMProvider):
     """
     Local Ollama provider.
-
-    No API key is required.
-    Ollama normally runs locally at:
-        http://localhost:11434
     """
 
-    def __init__(self, host: str = "http://localhost:11434"):
+    def __init__(
+        self,
+        host: str = "http://localhost:11434",
+    ):
         try:
             from ollama import Client
+
         except ImportError as exc:
             raise RuntimeError(
                 "The Ollama Python package is not installed. "
@@ -177,29 +228,56 @@ class OllamaProvider(LLMProvider):
                 ],
                 format=schema,
             )
+
         except Exception as exc:
             raise RuntimeError(
                 f"Could not connect to Ollama at {self.host}. "
-                f"Make sure Ollama is running and model '{model}' is installed. "
-                f"Original error: {exc}"
+                f"Make sure Ollama is running and model '{model}' "
+                f"is installed. Original error: {exc}"
             ) from exc
 
         try:
             content = response["message"]["content"]
+
             return json.loads(content)
-        except (KeyError, TypeError, json.JSONDecodeError) as exc:
+
+        except (
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
             raise RuntimeError(
                 "Ollama returned an invalid JSON response."
             ) from exc
 
 
-class OpenAIProvider(LLMProvider):
-    """OpenAI cloud provider."""
+# ============================================================
+# Gemini Provider
+# ============================================================
+
+class GeminiProvider(LLMProvider):
+    """
+    Google Gemini provider using google-genai.
+    """
 
     def __init__(self, api_key: str):
-        from openai import OpenAI
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY is not configured."
+            )
 
-        self.client = OpenAI(api_key=api_key)
+        try:
+            from google import genai
+
+        except ImportError as exc:
+            raise RuntimeError(
+                "The google-genai package is not installed. "
+                "Run: pip install google-genai"
+            ) from exc
+
+        self.client = genai.Client(
+            api_key=api_key
+        )
 
     def generate_json(
         self,
@@ -209,33 +287,148 @@ class OpenAIProvider(LLMProvider):
         model: str,
     ) -> dict:
 
-        response = self.client.responses.create(
-            model=model,
-            input=[
-                {
-                    "role": "system",
-                    "content": system_prompt,
-                },
-                {
-                    "role": "user",
-                    "content": user_prompt,
-                },
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "qa_output",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
+        gemini_schema = _prepare_gemini_schema(
+            deepcopy(schema)
         )
 
-        return json.loads(response.output_text)
+        prompt = (
+            f"{system_prompt}\n\n"
+            f"{user_prompt}\n\n"
+            "Return ONLY valid JSON matching the supplied schema. "
+            "Do not return markdown or explanations."
+        )
 
+        try:
+            response = self.client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": gemini_schema,
+                },
+            )
+
+        except Exception as exc:
+            raise RuntimeError(
+                f"Gemini request failed for model '{model}'. "
+                f"Original error: {exc}"
+            ) from exc
+
+        if response is None:
+            raise RuntimeError(
+                "Gemini returned an empty response."
+            )
+
+        try:
+            content = response.text
+
+        except Exception as exc:
+            raise RuntimeError(
+                "Unable to read Gemini response."
+            ) from exc
+
+        if not content:
+            raise RuntimeError(
+                "Gemini returned an empty response."
+            )
+
+        try:
+            return json.loads(content)
+
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                "Gemini returned invalid JSON content."
+            ) from exc
+
+
+# ============================================================
+# OpenAI Provider
+# ============================================================
+
+class OpenAIProvider(LLMProvider):
+    """
+    OpenAI cloud provider.
+    """
+
+    def __init__(self, api_key: str):
+        if not api_key:
+            raise ValueError(
+                "OPENAI_API_KEY is not configured."
+            )
+
+        try:
+            from openai import OpenAI
+
+        except ImportError as exc:
+            raise RuntimeError(
+                "The openai package is not installed. "
+                "Run: pip install openai"
+            ) from exc
+
+        self.client = OpenAI(
+            api_key=api_key
+        )
+
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict,
+        model: str,
+    ) -> dict:
+
+        try:
+            response = self.client.responses.create(
+                model=model,
+                input=[
+                    {
+                        "role": "system",
+                        "content": system_prompt,
+                    },
+                    {
+                        "role": "user",
+                        "content": user_prompt,
+                    },
+                ],
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "qa_output",
+                        "strict": True,
+                        "schema": schema,
+                    }
+                },
+            )
+
+        except Exception as exc:
+            raise RuntimeError(
+                f"OpenAI request failed for model '{model}'. "
+                f"Original error: {exc}"
+            ) from exc
+
+        try:
+            return json.loads(
+                response.output_text
+            )
+
+        except (
+            AttributeError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            raise RuntimeError(
+                "OpenAI returned invalid JSON content."
+            ) from exc
+
+
+# ============================================================
+# Azure OpenAI Provider
+# ============================================================
 
 class AzureOpenAIProvider(LLMProvider):
-    """Azure OpenAI provider."""
+    """
+    Azure OpenAI provider.
+    """
 
     def __init__(
         self,
@@ -243,7 +436,24 @@ class AzureOpenAIProvider(LLMProvider):
         api_key: str,
         api_version: str,
     ):
-        from openai import AzureOpenAI
+        if not endpoint:
+            raise ValueError(
+                "AZURE_OPENAI_ENDPOINT is not configured."
+            )
+
+        if not api_key:
+            raise ValueError(
+                "AZURE_OPENAI_API_KEY is not configured."
+            )
+
+        try:
+            from openai import AzureOpenAI
+
+        except ImportError as exc:
+            raise RuntimeError(
+                "The openai package is not installed. "
+                "Run: pip install openai"
+            ) from exc
 
         self.client = AzureOpenAI(
             azure_endpoint=endpoint,
@@ -259,51 +469,112 @@ class AzureOpenAIProvider(LLMProvider):
         model: str,
     ) -> dict:
 
-        response = self.client.responses.create(
-            model=model,
-            input=[
-                {
-                    "role": "system",
-                    "content": system_prompt,
+        try:
+            response = self.client.responses.create(
+                model=model,
+                input=[
+                    {
+                        "role": "system",
+                        "content": system_prompt,
+                    },
+                    {
+                        "role": "user",
+                        "content": user_prompt,
+                    },
+                ],
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "qa_output",
+                        "strict": True,
+                        "schema": schema,
+                    }
                 },
-                {
-                    "role": "user",
-                    "content": user_prompt,
-                },
-            ],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "qa_output",
-                    "strict": True,
-                    "schema": schema,
-                }
-            },
-        )
+            )
 
-        return json.loads(response.output_text)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Azure OpenAI request failed for model '{model}'. "
+                f"Original error: {exc}"
+            ) from exc
+
+        try:
+            return json.loads(
+                response.output_text
+            )
+
+        except (
+            AttributeError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as exc:
+            raise RuntimeError(
+                "Azure OpenAI returned invalid JSON content."
+            ) from exc
 
 
-def create_provider(settings):
+# ============================================================
+# Provider Factory
+# ============================================================
+
+def create_provider(
+    settings,
+    provider_name: str | None = None,
+):
     """
-    Create the configured LLM provider.
+    Create an LLM provider.
 
-    Supported providers:
+    provider_name can be supplied by the UI.
+    If omitted, settings.llm_provider is used.
+
+    Supported:
         demo
         ollama
+        gemini
         openai
         azure
     """
 
-    provider = settings.llm_provider.lower().strip()
+    provider = (
+        provider_name
+        or settings.llm_provider
+    ).lower().strip()
+
+    # --------------------------------------------------------
+    # Demo
+    # --------------------------------------------------------
 
     if provider == "demo":
         return DemoProvider()
 
+    # --------------------------------------------------------
+    # Ollama
+    # --------------------------------------------------------
+
     if provider == "ollama":
         return OllamaProvider()
 
+    # --------------------------------------------------------
+    # Gemini
+    # --------------------------------------------------------
+
+    if provider == "gemini":
+
+        if not settings.gemini_api_key:
+            raise ValueError(
+                "GEMINI_API_KEY is not configured."
+            )
+
+        return GeminiProvider(
+            settings.gemini_api_key
+        )
+
+    # --------------------------------------------------------
+    # OpenAI
+    # --------------------------------------------------------
+
     if provider == "openai":
+
         if not settings.openai_api_key:
             raise ValueError(
                 "OPENAI_API_KEY is not configured."
@@ -313,7 +584,12 @@ def create_provider(settings):
             settings.openai_api_key
         )
 
+    # --------------------------------------------------------
+    # Azure
+    # --------------------------------------------------------
+
     if provider == "azure":
+
         if (
             not settings.azure_openai_endpoint
             or not settings.azure_openai_api_key
@@ -329,6 +605,7 @@ def create_provider(settings):
         )
 
     raise ValueError(
-        f"Unsupported LLM provider: {settings.llm_provider}. "
-        "Supported providers: demo, ollama, openai, azure."
+        f"Unsupported LLM provider: {provider}. "
+        "Supported providers: "
+        "demo, ollama, gemini, openai, azure."
     )
