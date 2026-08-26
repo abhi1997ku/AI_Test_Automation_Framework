@@ -19,6 +19,13 @@
 5. Review the output.
 6. Export JSON if needed.
 
+## File input and output
+
+Instead of pasting text, upload a requirement as a PDF, TXT, Markdown, XLSX, or XLSM file.
+For Excel input, non-empty cells from all worksheets are read in row order.
+
+Choose TXT, XLSX, PDF, or JSON before generating the QA pack, then download the generated result in that format.
+
 ## Recommended input format
 
 Better:

@@ -309,6 +309,15 @@ class GeminiProvider(LLMProvider):
             )
 
         except Exception as exc:
+            error_text = str(exc)
+            if "401" in error_text or "UNAUTHENTICATED" in error_text:
+                raise RuntimeError(
+                    "Gemini authentication failed. Set GEMINI_API_KEY in .env "
+                    "to a Google AI Studio API key, not an OAuth access token, "
+                    "service-account JSON value, or 'Bearer ...' token. "
+                    "Restart Streamlit after changing .env."
+                ) from exc
+
             raise RuntimeError(
                 f"Gemini request failed for model '{model}'. "
                 f"Original error: {exc}"

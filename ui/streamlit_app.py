@@ -3,6 +3,7 @@ import json
 import streamlit as st
 
 from app.config import get_settings
+from app.file_io import export_result, extract_requirement
 from app.factory import create_qa_service
 
 
@@ -179,20 +180,34 @@ with tab1:
         ),
     )
 
+    uploaded_requirement = st.file_uploader(
+        "Or upload a requirement file",
+        type=["pdf", "txt", "md", "xlsx", "xlsm"],
+        key="requirement_upload",
+    )
+
+    output_format = st.selectbox(
+        "Output format",
+        ["TXT", "XLSX", "PDF", "JSON"],
+        key="requirement_output_format",
+    )
+
     if st.button(
         "Generate QA Pack",
         type="primary",
     ):
 
-        if not requirement.strip():
+        try:
+            if uploaded_requirement:
+                requirement = extract_requirement(uploaded_requirement)
 
-            st.warning(
-                "Enter a requirement first."
-            )
+            if not requirement.strip():
+                st.warning(
+                    "Enter a requirement first."
+                )
+                st.stop()
 
-        else:
-
-            try:
+            else:
 
                 with st.spinner(
                     f"Generating QA artifacts using "
@@ -504,21 +519,23 @@ with tab1:
                 # Download
                 # ==================================================
 
+                download_data, download_name, download_mime = export_result(
+                    result,
+                    output_format,
+                )
+
                 st.download_button(
-                    "Download JSON",
-                    json.dumps(
-                        result,
-                        indent=2,
-                    ),
-                    "qa_analysis.json",
-                    "application/json",
+                    f"Download {output_format}",
+                    download_data,
+                    download_name,
+                    download_mime,
                 )
 
-            except Exception as exc:
+        except Exception as exc:
 
-                st.error(
-                    f"Unable to generate QA artifacts: {exc}"
-                )
+            st.error(
+                f"Unable to generate QA artifacts: {exc}"
+            )
 
 
 # ============================================================

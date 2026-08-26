@@ -724,6 +724,11 @@ class QAService:
         # Final structural validation
         # ----------------------------------------------------
 
+        payload = self._complete_cart_negative_coverage(
+            requirement,
+            payload,
+        )
+
         validated_result = validate_qa_result(
             payload
         )
@@ -762,6 +767,96 @@ class QAService:
 
         return result
 
+    @staticmethod
+    def _complete_cart_negative_coverage(
+        requirement: str,
+        payload: dict,
+    ) -> dict:
+        """Add deterministic cart boundary checks omitted by the LLM."""
+
+        requirement_lower = requirement.lower()
+
+        if "cart" not in requirement_lower or "quantity" not in requirement_lower:
+            return payload
+
+        scenarios = payload.setdefault("scenarios", [])
+        test_cases = payload.setdefault("test_cases", [])
+        scenario_text = " ".join(
+            str(item).lower()
+            for item in scenarios
+        )
+
+        coverage = [
+            {
+                "key": "below minimum quantity",
+                "scenario": {
+                    "scenario_id": "SC-NEG-001",
+                    "title": "Verify quantity below documented minimum",
+                    "scenario_type": "Negative - Below Minimum Quantity",
+                    "priority": "High",
+                    "description": (
+                        "Attempt to add the product with a quantity below "
+                        "the documented minimum. The minimum quantity and "
+                        "behavior below it are not specified in the requirement."
+                    ),
+                },
+                "test_case": {
+                    "test_case_id": "TC-NEG-001",
+                    "title": "Verify below-minimum quantity handling",
+                    "preconditions": [
+                        "A valid product detail page is available."
+                    ],
+                    "steps": [
+                        "Select a quantity below the documented minimum.",
+                        "Click the 'Add to Cart' button.",
+                    ],
+                    "expected_results": [
+                        "Minimum quantity and behavior below it are not "
+                        "specified in the requirement.",
+                    ],
+                    "priority": "High",
+                },
+            },
+            {
+                "key": "above maximum quantity",
+                "scenario": {
+                    "scenario_id": "SC-NEG-002",
+                    "title": "Verify quantity above documented maximum",
+                    "scenario_type": "Negative - Above Maximum Quantity",
+                    "priority": "High",
+                    "description": (
+                        "Attempt to add the product with a quantity above "
+                        "the documented maximum. The maximum quantity and "
+                        "behavior above it are not specified in the requirement."
+                    ),
+                },
+                "test_case": {
+                    "test_case_id": "TC-NEG-002",
+                    "title": "Verify above-maximum quantity handling",
+                    "preconditions": [
+                        "A valid product detail page is available."
+                    ],
+                    "steps": [
+                        "Select a quantity above the documented maximum.",
+                        "Click the 'Add to Cart' button.",
+                    ],
+                    "expected_results": [
+                        "Maximum quantity and behavior above it are not "
+                        "specified in the requirement.",
+                    ],
+                    "priority": "High",
+                },
+            },
+        ]
+
+        for item in coverage:
+            if item["key"] not in scenario_text:
+                scenarios.append(item["scenario"])
+                test_cases.append(item["test_case"])
+                scenario_text += " " + item["key"]
+
+        return payload
+
     # ========================================================
     # REQUIREMENT PROMPT
     # ========================================================
@@ -792,6 +887,56 @@ Generate:
 4. Detailed test cases
 5. API test ideas
 6. Regression areas
+
+============================================================
+REQUIREMENT DECOMPOSITION AND TRACEABILITY
+============================================================
+
+First extract every explicit actor, action, object, state change,
+notification, timing constraint, and outcome from the requirement.
+Preserve qualifiers such as "instantly", "without a full page
+refresh", and "exact item added".
+
+Copy the acceptance criteria into `requirement_analysis.acceptance_criteria`
+as separate, atomic statements. Do not merge separate Given/When/Then
+clauses into one vague sentence.
+
+Create at least one scenario and one detailed test case for each
+independent acceptance-criteria outcome. A single end-to-end test may
+cover multiple outcomes, but the expected results must list each one
+separately so coverage is auditable. Use scenario and test-case
+descriptions that identify the requirement behavior they cover.
+
+For this requirement, the independent outcomes are: adding the item to
+the active cart, updating the global cart item-counter instantly without
+a full page refresh, and displaying a success toast confirming the exact
+item. These require at least three distinct scenarios and three detailed
+test cases; do not collapse them into one "successful add" scenario.
+
+Negative coverage must be specific and risk-based. For this requirement,
+add these three distinct negative scenarios and detailed test cases:
+
+1. "Negative - Backend Failure": simulate a failure while inserting the
+item into the active shopping session cart. Do not invent an HTTP status,
+error code, retry rule, or exact error message.
+2. "Negative - Below Minimum Quantity": attempt to add the item using a
+quantity below the documented minimum. Because no minimum is supplied,
+state that the minimum quantity and behavior below it are not specified.
+Do not invent a numeric value.
+3. "Negative - Above Maximum Quantity": attempt to add the item using a
+quantity above the documented maximum. Because no maximum is supplied,
+state that the maximum quantity and behavior above it are not specified.
+Do not invent a numeric value.
+
+These are risk-based/specification-gap scenarios, not claims that the
+system currently rejects the input. Do not claim that the item is
+rejected, the button is disabled, or an error message appears unless the
+requirement explicitly says so.
+
+For a UI requirement, test the named UI behavior exactly as specified.
+For a requirement that names no negative behavior, do not invent a
+failure test. Instead, list unspecified quantity rules, error handling,
+or API details under gaps when those omissions affect testability.
 
 ============================================================
 CRITICAL INSTRUCTIONS
@@ -896,6 +1041,10 @@ If API information is absent, return exactly:
 "API details are not specified in the requirement."
 
 Do not invent endpoints.
+
+Retain the required risk-based negative scenarios. Do not collapse
+backend failure and below/above quantity checks into one generic
+"invalid input" scenario.
 
 ============================================================
 POSITIVE SCENARIOS

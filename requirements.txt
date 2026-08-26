@@ -6,3 +6,7 @@ openai>=1.100,<2
 anthropic>=0.60,<1
 pytest>=8,<9
 google-genai>=0.1,<1
+pypdf>=5,<7
+openpyxl>=3.1,<4
+reportlab>=4,<6
+ollama>=0.6,<1

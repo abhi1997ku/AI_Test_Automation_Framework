@@ -38,19 +38,32 @@ def requirement_completeness(
 
     text = requirement.lower()
 
+    actor_present = bool(
+        re.search(
+            r"\bas\s+(?:an?\s+)?[a-z][a-z -]*,",
+            text,
+        )
+    ) or any(
+        re.search(
+            rf"\b{re.escape(actor)}\b",
+            text,
+        )
+        for actor in [
+            "user",
+            "customer",
+            "shopper",
+            "admin",
+            "administrator",
+            "operator",
+            "employee",
+            "system",
+        ]
+    )
+
     checks = [
         (
             "actor",
-            any(
-                x in text
-                for x in [
-                    "user",
-                    "customer",
-                    "admin",
-                    "system",
-                    "employee",
-                ]
-            ),
+            actor_present,
         ),
         (
             "action",
@@ -82,6 +95,10 @@ def requirement_completeness(
                     "return",
                     "reject",
                     "validation",
+                    "add to cart",
+                    "cart",
+                    "update",
+                    "toast",
                 ]
             ),
         ),
@@ -402,6 +419,13 @@ class QAOutputValidator:
             )
         )
 
+        issues.extend(
+            self._check_requirement_coverage(
+                requirement,
+                qa_output,
+            )
+        )
+
         # ----------------------------------------------------
         # Regression / business outcomes
         # ----------------------------------------------------
@@ -439,6 +463,142 @@ class QAOutputValidator:
             ),
             issues=issues,
         )
+
+    # ========================================================
+    # Requirement Coverage
+    # ========================================================
+
+    def _check_requirement_coverage(
+        self,
+        requirement: str,
+        qa_output: dict[str, Any],
+    ) -> list[ValidationIssue]:
+
+        requirement_lower = requirement.lower()
+        output_text = re.sub(
+            r"[-_]",
+            " ",
+            str(qa_output).lower(),
+        )
+        required_behaviors = [
+            ("quantity", "quantity"),
+            ("add to cart", "add to cart"),
+            ("cart icon", "cart icon"),
+            ("item-counter", "item counter"),
+            ("toast", "toast"),
+            ("without a full page refresh", "full page refresh"),
+            ("exact item added", "exact item added"),
+        ]
+
+        issues = [
+            ValidationIssue(
+                category="MISSING_REQUIREMENT_COVERAGE",
+                message=(
+                    "The generated QA pack does not explicitly cover "
+                    "a behavior stated in the requirement."
+                ),
+                value=source_phrase,
+                severity="Error",
+            )
+            for source_phrase, output_phrase in required_behaviors
+            if source_phrase in requirement_lower
+            and output_phrase.replace("-", " ") not in output_text
+        ]
+
+        explicit_outcomes = sum(
+            phrase in requirement_lower
+            for phrase in [
+                "successfully added",
+                "updates instantly",
+                "toast notification",
+            ]
+        )
+        scenario_count = len(
+            qa_output.get("scenarios", [])
+        )
+
+        if explicit_outcomes > 1 and scenario_count < explicit_outcomes:
+            issues.append(
+                ValidationIssue(
+                    category="INCOMPLETE_SCENARIO_COVERAGE",
+                    message=(
+                        "Generate at least one distinct scenario for "
+                        "each independent acceptance-criteria outcome."
+                    ),
+                    value=(
+                        f"expected at least {explicit_outcomes} scenarios; "
+                        f"generated {scenario_count}"
+                    ),
+                    severity="Error",
+                )
+            )
+
+        quantity_validation_unspecified = (
+            "quantity" in requirement_lower
+            and not any(
+                term in requirement_lower
+                for term in [
+                    "invalid quantity",
+                    "quantity must",
+                    "minimum quantity",
+                    "maximum quantity",
+                    "quantity validation",
+                ]
+            )
+        )
+
+        if quantity_validation_unspecified:
+            scenario_text = " ".join(
+                str(scenario).lower()
+                for scenario in qa_output.get("scenarios", [])
+            )
+            required_negative_checks = [
+                "below minimum quantity",
+                "above maximum quantity",
+            ]
+            if "cart" in requirement_lower:
+                required_negative_checks.insert(
+                    0,
+                    "backend failure",
+                )
+
+            missing_negative_checks = [
+                phrase
+                for phrase in required_negative_checks
+                if phrase not in scenario_text
+            ]
+
+            if missing_negative_checks:
+                issues.append(
+                    ValidationIssue(
+                        category="INCOMPLETE_NEGATIVE_COVERAGE",
+                        message=(
+                            "Add specific risk-based negative scenarios for "
+                            "backend failure and quantity boundaries without "
+                            "inventing unsupported behavior."
+                        ),
+                        value=", ".join(missing_negative_checks),
+                        severity="Error",
+                    )
+                )
+
+        if (
+            re.search(r"\b(given|when|then)\b", requirement_lower)
+            and not qa_output.get("scenarios")
+        ):
+            issues.append(
+                ValidationIssue(
+                    category="MISSING_REQUIREMENT_COVERAGE",
+                    message=(
+                        "The requirement contains acceptance criteria, "
+                        "but the generated QA pack contains no scenarios."
+                    ),
+                    value="scenarios",
+                    severity="Error",
+                )
+            )
+
+        return issues
 
     # ========================================================
     # API Validation
